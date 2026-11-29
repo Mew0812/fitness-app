@@ -16,7 +16,8 @@ export default function ExerciseGrid({exercises, workouts, select, allExercises 
   const next = ranked.reduce((soonest, {time, cardio}) => {
     if (cardio) return soonest
     for (const threshold of thresholds) {
-      const boundary = time + threshold
+      // The exact threshold remains in the earlier color; switch one millisecond later.
+      const boundary = time + threshold + 1
       if (boundary > now) soonest = Math.min(soonest, boundary)
     }
     return soonest

@@ -14,15 +14,15 @@ const workouts=[240,120,80,60,24].map((age,index)=>({
   id:String(index),exerciseId:names[index+1],date:'2026-11-01',trainedAt:now-age*hour,weight:20,reps:10,sets:3,
 })).reverse()
 
-it('通常種目は古い順で表示し、48・72時間の従来の色分けを維持する',()=>{
+it('通常種目は古い順で表示し、72時間以内は赤・120時間以内は黄色にする',()=>{
   vi.useFakeTimers();vi.setSystemTime(now)
   render(<ExerciseGrid exercises={exercises} workouts={workouts} select={()=>{}}/>)
   const buttons=screen.getAllByRole('button')
   expect(buttons.map(button=>button.getAttribute('aria-label'))).toEqual(names)
-  expect(buttons.map(button=>button.className)).toEqual(['','','','','exercise-warm','exercise-recent'])
+  expect(buttons.map(button=>button.className)).toEqual(['','','exercise-warm','exercise-warm','exercise-recent','exercise-recent'])
   expect(exercises.map(exercise=>exercise.name)).toEqual([...names].reverse())
 })
-it('一覧を開いたままでも経過時間と48・72時間の境界で背景を更新する',()=>{
+it('一覧を開いたままでも72・120時間ちょうどは色を維持し、1ms超えたら更新する',()=>{
   vi.useFakeTimers();vi.setSystemTime(now)
   render(<ExerciseGrid exercises={[exercises[0]]} workouts={workouts} select={()=>{}}/>)
   expect(screen.getByRole('button').querySelector('span')?.textContent).toContain('24時間前')
@@ -30,19 +30,23 @@ it('一覧を開いたままでも経過時間と48・72時間の境界で背景
   vi.setSystemTime(now+hour)
   act(()=>window.dispatchEvent(new Event('focus')))
   expect(screen.getByText(/25時間前/)).toBeTruthy()
-  vi.setSystemTime(now+24*hour-1)
+  vi.setSystemTime(now+48*hour-1)
   act(()=>window.dispatchEvent(new Event('focus')))
   expect(screen.getByRole('button').className).toBe('exercise-recent')
   act(()=>vi.advanceTimersByTime(1))
+  expect(screen.getByRole('button').className).toBe('exercise-recent')
+  act(()=>vi.advanceTimersByTime(1))
   expect(screen.getByRole('button').className).toBe('exercise-warm')
-  vi.setSystemTime(now+48*hour-1)
+  vi.setSystemTime(now+96*hour-1)
   act(()=>window.dispatchEvent(new Event('focus')))
   expect(screen.getByRole('button').className).toBe('exercise-warm')
   act(()=>vi.advanceTimersByTime(1))
+  expect(screen.getByRole('button').className).toBe('exercise-warm')
+  act(()=>vi.advanceTimersByTime(1))
   expect(screen.getByRole('button').className).toBe('')
-  vi.setSystemTime(now+49*hour)
+  vi.setSystemTime(now+97*hour)
   act(()=>window.dispatchEvent(new Event('focus')))
-  expect(screen.getByText(/73時間前/)).toBeTruthy()
+  expect(screen.getByText(/121時間前/)).toBeTruthy()
   expect(screen.getByRole('button').className).toBe('')
 })
 it('全店舗共通の最新履歴を採用し、編集・削除で並びを再計算する',()=>{
@@ -54,7 +58,7 @@ it('全店舗共通の最新履歴を採用し、編集・削除で並びを再�
   expect(rank([older,{...workouts[0],trainedAt:now-60*hour},recentOther])).toEqual([exercises[0].id,'other'])
   expect(rank([older,recentOther])).toEqual([exercises[0].id,'other'])
 })
-it.each([0,24,60,80])('有酸素運動は%s時間前でも通常色で日時・経過時間を残す',age=>{
+it.each([0,24,60,72,80,120,121])('有酸素運動は%s時間前でも通常色で日時・経過時間を残す',age=>{
   vi.useFakeTimers();vi.setSystemTime(now)
   render(<ExerciseGrid exercises={[{id:'run',name:'トレッドミル',recordingMode:'cardio',cardioMode:'distance',cardioFields:['distance']}]} workouts={[
     {id:'record',exerciseId:'run',date:'2026-11-10',trainedAt:now-age*hour,kind:'cardio',metrics:{distance:3}},
@@ -95,9 +99,26 @@ it('自重・自宅も筋トレと同じ色分けを適用し、有酸素とい�
   const rows:Exercise[]=[{id:'body',name:'懸垂',recordingMode:'reps'},
     {id:'home',name:'プランク',recordingMode:'reps',home:true},
     {id:'ordinary',name:'有酸素トレッドミル',recordingMode:'strength'}]
-  const records=rows.map((row,index)=>({...workouts[0],id:row.id,exerciseId:row.id,trainedAt:now-[24,60,80][index]*hour}))
+  const records=rows.map((row,index)=>({...workouts[0],id:row.id,exerciseId:row.id,trainedAt:now-[24,80,121][index]*hour}))
   render(<ExerciseGrid exercises={rows} workouts={records} select={()=>{}}/>)
   expect(screen.getByRole('button',{name:'懸垂'}).className).toBe('exercise-recent')
   expect(screen.getByRole('button',{name:'プランク'}).className).toBe('exercise-warm')
   expect(screen.getByRole('button',{name:'有酸素トレッドミル'}).className).toBe('')
+})
+
+it.each([
+  [72*hour-1,'recent'],[72*hour,'recent'],[72*hour+1,'warm'],
+  [120*hour-1,'warm'],[120*hour,'warm'],[120*hour+1,'normal'],
+] as const)('実経過%sミリ秒の境界を筋トレ・自重・自宅に適用し、記録や順序を変更しない',(age,tone)=>{
+  const rows:Exercise[]=[{id:'strength',name:'筋トレ',recordingMode:'strength'},
+    {id:'reps',name:'自重',recordingMode:'reps'},
+    {id:'home',name:'自宅',recordingMode:'reps',home:true},
+    {id:'never',name:'記録なし',recordingMode:'strength'}]
+  const records=rows.slice(0,3).map(row=>({...workouts[0],id:row.id,exerciseId:row.id,trainedAt:now-age}))
+  const original=JSON.stringify({rows,records})
+  const result=rankExercises(rows,records,now)
+  expect(result.filter(row=>row.exercise.id!=='never').every(row=>row.tone===tone)).toBe(true)
+  expect(result[0].exercise.id).toBe('never')
+  expect(result[0].tone).toBe('normal')
+  expect(JSON.stringify({rows,records})).toBe(original)
 })
